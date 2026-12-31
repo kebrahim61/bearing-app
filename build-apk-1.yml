@@ -1,0 +1,109 @@
+name: Build Bearing Expert APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Locate and Extract Project ZIP
+        run: |
+          ZIP_FILE="Bearing-Expert-Fixed-Source-v2.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "::error::The file $ZIP_FILE was not found in the repository root."
+            echo "Upload Bearing-Expert-Fixed-Source-v2.zip to the root of the repository."
+            exit 1
+          fi
+
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
+
+          for file in Index.html app.js data.js style.css; do
+            if [ ! -f "source/$file" ]; then
+              echo "::error::Required file source/$file is missing from the ZIP."
+              exit 1
+            fi
+          done
+
+          if [ ! -d source/assets ]; then
+            echo "::error::The assets folder is missing from the ZIP."
+            exit 1
+          fi
+
+          echo "Project ZIP extracted successfully."
+          du -h source/data.js
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Prepare Web Application
+        run: |
+          mkdir -p www
+          cp source/Index.html www/index.html
+          cp source/app.js source/data.js source/style.css www/
+          cp -R source/assets www/assets
+
+      - name: Initialize Capacitor
+        run: |
+          npm init -y
+          npm install @capacitor/core@6.2.1 @capacitor/android@6.2.1
+          npm install --save-dev @capacitor/cli@6.2.1
+
+      - name: Configure Capacitor
+        run: |
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.bearingexpert.app",
+            "appName": "Bearing Expert",
+            "webDir": "www",
+            "bundledWebRuntime": false
+          }
+          EOF
+
+      - name: Create Android Project
+        run: npx cap add android
+
+      - name: Apply Bearing Launcher Icon
+        run: |
+          RES="android/app/src/main/res"
+          cp -R source/android-icons/mipmap-* "$RES/"
+          cp -R source/android-icons/drawable-nodpi "$RES/"
+          cp -R source/android-icons/values "$RES/"
+          cp -R source/android-icons/mipmap-anydpi-v26 "$RES/"
+
+      - name: Sync Android
+        run: npx cap sync android
+
+      - name: Build APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bearing-Expert-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
